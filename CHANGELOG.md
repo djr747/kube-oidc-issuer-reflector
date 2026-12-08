@@ -12,7 +12,8 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- Pinned `multidict` to the latest compatible 6.x release, 6.9.1, to fix CVE-2026-104874 (reference leak in items-view union/subtraction reachable through the `kubernetes` client's `aiohttp` dependency).
+- Updated `multidict` to 7.2.1, which remains free of CVE-2026-104874 (reference leak in items-view union/subtraction reachable through the `kubernetes` client's `aiohttp` dependency).
+- Updated `certifi` to 2026.11.20, `oauthlib` to 4.0.1, `pyasn1` to 0.6.5, and `setuptools` to 84.2.1, clearing the remaining open advisories: GHSA-6q48-6c7w-9gw2 and PYSEC-2026-4320 (`certifi`), GHSA-3jp2-3mrg-2vxc (`oauthlib`), GHSA-2qm8-x737-gmw5, GHSA-9m75-vc3g-4x39, GHSA-fm9c-5rcf-2q5p, and GHSA-mm57-4v3p-rchx (`pyasn1`), and GHSA-xmj3-9gf7-h52w (`setuptools`).
 
 ### Changed
 
@@ -21,6 +22,7 @@ All notable changes to this project will be documented in this file.
 - Updated the development and CI tooling to current compatible releases, including `tox`, Semgrep, Helm, kubeconform, GitHub artifact actions, CodeQL, the Kind action, and the SBOM action.
 - Runtime files (`/app`, `/usr/lib/python3/dist-packages`) are now root-owned in the image so the application user (UID 65532) cannot modify its own code or dependencies.
 - Removed the SonarCloud lock-file and hardcoded-credential exemptions that the new lock file and the test-suite cleanup no longer require; only the test-only hardcoded-IP and insecure-HTTP exemptions remain.
+- Consolidated the runtime and development dependency tree to current compatible releases — including `kubernetes` 37.0.3, `gunicorn` 27.0.1, `pydantic` 2.14.4, `python-dateutil` 4.0.0, `wtforms` 3.3.2, and the `pytest`/`ruff`/`mypy`/`tox` tooling — superseding the individual Dependabot version pull requests. `pip-audit` reports no known vulnerabilities in the regenerated lock.
 
 ## [1.2.1] - 2026-10-02
 
