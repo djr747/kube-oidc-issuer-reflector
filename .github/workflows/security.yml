@@ -86,16 +86,7 @@ jobs:
           args: --sarif-file-output=snyk-container.sarif --json-file-output=snyk-container.json --severity-threshold=low
       - name: Normalize Snyk container SARIF
         if: always()
-        run: |
-          if [ -f snyk-container.sarif ]; then
-            if jq 'walk(if type == "object" then with_entries(select(.key != "security-severity" or .value != null)) else . end)' \
-              snyk-container.sarif > snyk-container.normalized.sarif; then
-              mv snyk-container.normalized.sarif snyk-container.sarif
-            else
-              echo "Snyk SARIF normalization failed; preserving the original report"
-              rm -f snyk-container.normalized.sarif
-            fi
-          fi
+        run: python3 scripts/normalize_sarif.py snyk-container.sarif
       - name: Upload Snyk container SARIF to GitHub Security
         uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always()
