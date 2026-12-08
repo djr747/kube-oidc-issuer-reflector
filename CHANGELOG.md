@@ -23,7 +23,7 @@ All notable changes to this project will be documented in this file.
 - Runtime files (`/app`, `/usr/lib/python3/dist-packages`) are now root-owned in the image so the application user (UID 65532) cannot modify its own code or dependencies.
 - Removed the SonarCloud lock-file and hardcoded-credential exemptions that the new lock file and the test-suite cleanup no longer require; only the test-only hardcoded-IP and insecure-HTTP exemptions remain.
 - Consolidated the runtime and development dependency tree to current compatible releases — including `kubernetes` 37.0.3, `gunicorn` 27.0.1, `pydantic` 2.14.4, `python-dateutil` 4.0.0, `wtforms` 3.3.2, and the `pytest`/`ruff`/`mypy`/`tox` tooling — superseding the individual Dependabot version pull requests. `pip-audit` reports no known vulnerabilities in the regenerated lock.
-- The release Snyk container scan now uploads JSON and SARIF diagnostics as build artifacts and enforces the HIGH/CRITICAL release gate in a dedicated step, so a release-blocking finding fails with an explicit, diagnosable message.
+- The release Snyk container scan now normalizes its SARIF with the shared `scripts/normalize_sarif.py`, uploads JSON and SARIF diagnostics as build artifacts, and enforces the HIGH/CRITICAL release gate in a dedicated step, so a release-blocking finding fails with an explicit, diagnosable message.
 
 ## [1.2.1] - 2026-10-02
 
