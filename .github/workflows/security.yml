@@ -192,9 +192,17 @@ jobs:
           python-version: '3.14'
       - name: Generate pinned requirements from the lock
         run: python3 scripts/pylock_to_requirements.py pylock.toml snyk-requirements.txt
-      # No install step: the scan below reads snyk-requirements.txt directly
-      # (`snyk test --file=` scans the manifest, not the environment), so an
-      # installed venv would be consumed by nothing in this job.
+      # Snyk's pip analysis resolves the manifest against the local Python
+      # environment: without the packages installed the scan fails with
+      # SNYK-OS-PYTHON-0013 ("Missing required packages", HTTP 422). Install
+      # the locked set with the same enforcement as the Dockerfile build:
+      # --require-hashes verifies every wheel against the sha256 recorded in
+      # pylock.toml, so the environment is byte-identical to the reviewed
+      # lock. snyk-requirements.txt stays the scan manifest (Snyk does not
+      # parse pylock.toml).
+      - name: Install runtime dependencies (hash-enforced lock)
+        run: |
+          python3 -m pip install --only-binary=:all: --require-hashes -r pylock.toml
       - name: Set up Snyk CLI
         uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
       - name: Run Snyk dependency scan (SARIF)
