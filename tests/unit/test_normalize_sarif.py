@@ -15,9 +15,8 @@ import pytest
 # install maps only `app`), so load the normalizer directly from the repo tree.
 _MODULE_PATH = Path(__file__).resolve().parents[2] / "scripts" / "normalize_sarif.py"
 _SPEC = importlib.util.spec_from_file_location("normalize_sarif", _MODULE_PATH)
-assert _SPEC is not None and _SPEC.loader is not None, (
-    f"cannot load SARIF normalizer from {_MODULE_PATH}"
-)
+assert _SPEC is not None, f"cannot load SARIF normalizer from {_MODULE_PATH}"
+assert _SPEC.loader is not None, f"cannot load SARIF normalizer from {_MODULE_PATH}"
 _normalizer = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(_normalizer)
 
