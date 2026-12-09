@@ -2,7 +2,7 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.2.2] - 2026-10-12
+## [1.2.2] - 2026-12-09
 
 ### Added
 
@@ -14,6 +14,8 @@ All notable changes to this project will be documented in this file.
 
 - Updated `multidict` to 7.2.1, which remains free of CVE-2026-104874 (reference leak in items-view union/subtraction reachable through the `kubernetes` client's `aiohttp` dependency).
 - Updated `certifi` to 2026.11.20, `oauthlib` to 4.0.1, `pyasn1` to 0.6.5, and `setuptools` to 84.2.1, clearing the remaining open advisories: GHSA-6q48-6c7w-9gw2 and PYSEC-2026-4320 (`certifi`), GHSA-3jp2-3mrg-2vxc (`oauthlib`), GHSA-2qm8-x737-gmw5, GHSA-9m75-vc3g-4x39, GHSA-fm9c-5rcf-2q5p, and GHSA-mm57-4v3p-rchx (`pyasn1`), and GHSA-xmj3-9gf7-h52w (`setuptools`).
+- The Snyk dependency scan now passes `--remote-repo-url` for the public repository remote, so Snyk associates the CLI manifest test with the repository and counts it as an Open Source manifest test (unlimited) instead of a Private manifest test (quota).
+- Both Snyk CLI scans (dependency and container) now pass `--org=djr747`, pinning their results to the `djr747` organization — the organization the `SNYK_TOKEN` belongs to.
 
 ### Changed
 
