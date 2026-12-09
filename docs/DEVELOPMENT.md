@@ -25,7 +25,7 @@ pip install --only-binary=:all: '.[dev]'
 `pylock.toml` is the single committed source of truth for the resolved runtime dependency tree: exact versions and a SHA-256 hash per wheel, per the [PEP 751 lock-file format](https://packaging.python.org/en/latest/specifications/pylock-toml/). It is generated from `pyproject.toml` and is the only lock file in the repository:
 
 - The Docker build installs with `pip install --require-hashes -r pylock.toml`, so a tampered or mismatched runtime wheel fails the build.
-- The `dependencies` security scan (pip-audit) installs the full `.[dev]` set from `pyproject.toml` (runtime + dev tooling) rather than the lock, because the lock is runtime-only and the audit must also cover the dev dependencies.
+- The `dependencies` security scan (pip-audit) installs the full `.[dev]` set from `pyproject.toml` (runtime + dev tooling) rather than the lock, because the lock is runtime-only and the audit must also cover the dev dependencies. It is a report-only secondary signal: findings are published as artifacts and a job summary but do not fail the job. The blocking gate for the shipped runtime tree is the `snyk-deps` job: it converts the lock with `scripts/pylock_to_requirements.py` into the exact-pin manifest Snyk scans, installs the locked set from `pylock.toml` with `--require-hashes` first (Snyk's resolver verifies the manifest against the local environment, and hash enforcement mirrors the Docker build), and enforces the same fix-aware HIGH/CRITICAL policy as the container gate — a finding blocks only when a published fix exists, and unfixable HIGH/CRITICAL findings are listed in the job summary and require a documented exception.
 - The `lock-freshness` job in CI regenerates the lock and fails the build if `pylock.toml` does not match the manifest, so the lock can never silently drift from `pyproject.toml`.
 - `uv.lock` is a transient intermediate of `uv export` and is intentionally **not** committed (see `.gitignore`); `pylock.toml` replaces it.
 
@@ -67,6 +67,17 @@ The `tox` test command generates `coverage.xml`, `pytest-report.xml`, and `cover
 `make test-integration` builds a temporary Kind cluster, deploys the local image using both static manifests and the packaged Helm chart, and checks OIDC endpoint reflection, authorization, and access-log handling of a normalized `X-Forwarded-For` header for each deployment. Its cache scenario removes the workload's discovery permissions after warming the cache and verifies that stale documents remain available during the resulting API errors. The suite does not deploy an external ingress or load balancer, so it cannot verify source-IP preservation before traffic reaches the application; validate that edge path in the target cluster. Every integration operation selects the designated Kind context explicitly, and the tests reject a context without the expected test issuer. It requires Docker or a Docker-compatible Podman socket.
 
 The application applies a five-second client-side timeout to Kubernetes API calls. Set `KUBERNETES_REQUEST_TIMEOUT_SECONDS` to a positive number to exercise another value locally.
+
+## Security workflow
+
+The `Security` workflow (`.github/workflows/security.yml`) runs on pushes to `develop` and `main`, on pull requests targeting either branch, nightly, and on demand. A `check-open-pr` gate skips the push-event runs when an open pull request already covers the pushed branch — the pull-request-side run carries the full scan matrix, so the same commit is not scanned twice. Scheduled and `main`-push runs always run the full matrix.
+
+- `codeql` — CodeQL analysis (Python + GitHub Actions), uploaded to code scanning.
+- `dependencies` — report-only `pip-audit` over the full `.[dev]` tooling set: JSON and Markdown artifacts plus a job summary, never a job failure.
+- `container` — Snyk image scan of the Docker build with the fix-aware HIGH/CRITICAL gate (blocking only when a published fix exists). Before the gate, Syft generates SPDX and CycloneDX SBOMs and uploads them as the `sbom-reports` artifact (90-day retention), so a failing gate still leaves evidence. The job deliberately does not skip non-`main` refs or Dependabot actors: the scheduled scan on `main` is this repo's monitoring signal.
+- `snyk-deps` — the blocking dependency gate described under [Dependency lock](#dependency-lock-pylocktoml) above. On pushes to `main` it also runs `snyk monitor` to track the project over time, with the same `--org` and `--remote-repo-url` attribution as the test scan. Dependabot-actor runs are skipped: those pull requests touch only `pyproject.toml` and can never pass the lock-sync gate.
+- `semgrep` — Bandit (report-only; JSON and TXT artifacts) alongside the blocking Semgrep scan (`--error` fails the job on findings).
+- `security-summary` — runs after every scan job and reports that the security matrix completed.
 
 ## Integration test
 

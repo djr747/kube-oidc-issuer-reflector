@@ -2,17 +2,21 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.2.2] - 2026-10-12
+## [1.2.2] - 2026-12-09
 
 ### Added
 
 - `pylock.toml`, a PEP 751 lock file, is now the single committed source of truth for the resolved runtime dependency tree (exact versions plus a SHA-256 hash per wheel). It is generated from `pyproject.toml` and installed with `--require-hashes`.
 - A `lock-freshness` CI job that regenerates the lock and fails the build when `pylock.toml` is out of sync with `pyproject.toml`.
+- A `release-readiness` CI job that runs the `prepare-release` input validation — SemVer version, unique non-empty CHANGELOG section, and no existing `vX.Y.Z` tag — on pull requests targeting `main`, so release failures surface before merge instead of on the post-merge push.
 - Documentation in [Development](docs/DEVELOPMENT.md#dependency-lock-pylocktoml) describing how to regenerate and verify the lock file.
 
 ### Fixed
 
-- Pinned `multidict` to the latest compatible 6.x release, 6.9.1, to fix CVE-2026-104874 (reference leak in items-view union/subtraction reachable through the `kubernetes` client's `aiohttp` dependency).
+- Updated `multidict` to 7.2.1, which remains free of CVE-2026-104874 (reference leak in items-view union/subtraction reachable through the `kubernetes` client's `aiohttp` dependency).
+- Updated `certifi` to 2026.11.20, `oauthlib` to 4.0.1, `pyasn1` to 0.6.5, and `setuptools` to 84.2.1, clearing the remaining open advisories: GHSA-6q48-6c7w-9gw2 and PYSEC-2026-4320 (`certifi`), GHSA-3jp2-3mrg-2vxc (`oauthlib`), GHSA-2qm8-x737-gmw5, GHSA-9m75-vc3g-4x39, GHSA-fm9c-5rcf-2q5p, and GHSA-mm57-4v3p-rchx (`pyasn1`), and GHSA-xmj3-9gf7-h52w (`setuptools`).
+- The Snyk dependency scan now passes `--remote-repo-url` for the public repository remote, so Snyk associates the CLI manifest test with the repository and counts it as an Open Source manifest test (unlimited) instead of a Private manifest test (quota).
+- Both Snyk CLI scans (dependency and container) now pass `--org=djr747`, pinning their results to the `djr747` organization — the organization the `SNYK_TOKEN` belongs to.
 
 ### Changed
 
@@ -21,6 +25,15 @@ All notable changes to this project will be documented in this file.
 - Updated the development and CI tooling to current compatible releases, including `tox`, Semgrep, Helm, kubeconform, GitHub artifact actions, CodeQL, the Kind action, and the SBOM action.
 - Runtime files (`/app`, `/usr/lib/python3/dist-packages`) are now root-owned in the image so the application user (UID 65532) cannot modify its own code or dependencies.
 - Removed the SonarCloud lock-file and hardcoded-credential exemptions that the new lock file and the test-suite cleanup no longer require; only the test-only hardcoded-IP and insecure-HTTP exemptions remain.
+- Consolidated the runtime and development dependency tree to current compatible releases — including `kubernetes` 37.0.3, `gunicorn` 27.0.1, `pydantic` 2.14.4, `python-dateutil` 4.0.0, `wtforms` 3.3.2, and the `pytest`/`ruff`/`mypy`/`tox` tooling — superseding the individual Dependabot version pull requests. `pip-audit` reports no known vulnerabilities in the regenerated lock.
+- The release Snyk container scan now normalizes its SARIF with the shared `scripts/normalize_sarif.py`, uploads JSON and SARIF diagnostics as build artifacts, and enforces the HIGH/CRITICAL release gate in a dedicated step, so a release-blocking finding fails with an explicit, diagnosable message.
+- The security workflow's Snyk container scan now normalizes its SARIF with the shared `scripts/normalize_sarif.py`, the same normalizer used by the release scan.
+- The security workflow's Python dependency gate is now fix-aware: the `dependencies` job's `pip-audit` run becomes a report-only secondary signal (JSON and Markdown artifacts plus a job summary, covering the full `.[dev]` tooling set), and a new `snyk-deps` job scans the runtime lock (`pylock.toml`, converted to exact pins by `scripts/pylock_to_requirements.py` for the Snyk manifest, and installed from the lock with `--require-hashes` — the same enforcement as the Docker build — so Snyk resolves against the exact reviewed tree), blocking only HIGH/CRITICAL findings that have a published fix — the same policy as the container gate. Unfixable HIGH/CRITICAL findings are listed in the job summary and require a documented exception. Scope change authorized 2026-12-09; review 2027-06-09.
+- The Security workflow now deduplicates push-event runs: a `check-open-pr` gate skips the scan jobs when an open pull request already covers the pushed branch, and the pull-request-side run carries the full matrix. Scheduled and `main`-push runs are unaffected.
+- The container scan now generates SPDX and CycloneDX SBOMs with Syft before the Snyk gate and uploads them as the `sbom-reports` artifact (90-day retention), so a failing gate still leaves evidence to investigate.
+- The `semgrep` job now also runs Bandit (report-only; JSON and TXT artifacts) alongside the blocking Semgrep scan, pinned to `bandit[toml]==1.9.4` — the latest stable and the first series with Python 3.14 support.
+- The `snyk-deps` job now skips Dependabot-actor runs (those pull requests touch only `pyproject.toml` and can never pass the lock-sync gate) and runs `snyk monitor` on pushes to `main` to track the dependency project over time, with the same `--org` and `--remote-repo-url` attribution as the test scan.
+- A `security-summary` job now reports that the security matrix completed, after every scan job.
 
 ## [1.2.1] - 2026-10-02
 

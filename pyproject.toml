@@ -25,34 +25,35 @@ classifiers = [
 ]
 
 dependencies = [
-    "kubernetes==37.0.1",
+    "kubernetes==37.0.3",
     "Flask==3.1.3",
     "Flask-WTF==1.3.0",
     "Werkzeug==3.1.9",
-    "gunicorn==26.2.0",
+    "gunicorn==27.0.1",
     "json_log_formatter==1.2.1",
     "flask_limiter==4.1.1",
-    "setuptools==84.0.0",
-    "zipp==4.1.1",
+    "setuptools==84.2.1",
+    "zipp==4.1.2",
     "urllib3==2.8.0",
     "requests==2.34.2",
-    "oauthlib==4.0.0",
-    "pyasn1==0.6.4",
-    "multidict==6.9.1",
+    "certifi==2026.11.20",
+    "oauthlib==4.0.1",
+    "pyasn1==0.6.5",
+    "multidict==7.2.1",
 ]
 
 [project.optional-dependencies]
 dev = [
-    "pytest==9.1.1",
+    "pytest==9.2.0",
     "pytest-cov==7.1.0",
-    "coverage==7.16.2",
-    "pytest-mock==3.16.0",
-    "PyYAML==6.0.3",
-    "ruff==0.17.0",
-    "mypy==2.4.0",
+    "coverage==7.18.0",
+    "pytest-mock==3.17.0",
+    "PyYAML==6.0.4",
+    "ruff==0.17.6",
+    "mypy==2.4.1",
     "pyright==1.1.414",
-    "types-PyYAML==6.0.12.20260906",
-    "tox==4.65.4",
+    "types-PyYAML==6.0.12.20261206",
+    "tox==4.67.21",
     "pip-audit==2.10.1",
 ]
 

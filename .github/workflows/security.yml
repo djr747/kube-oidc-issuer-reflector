@@ -13,44 +13,100 @@ permissions:
   contents: read
 
 jobs:
+  check-open-pr:
+    # Dedup gate (edtw parity): a push-event run skips every scan job when an
+    # open pull request already covers the pushed branch — the PR-side run
+    # carries the full matrix, so the same commit is not scanned twice. Only
+    # push events are deduplicated: pull requests, scheduled runs, and manual
+    # dispatches always run.
+    name: Check for open pull request
+    runs-on: ubuntu-26.04
+    outputs:
+      should-run: ${{ steps.open-pr.outputs.should-run }}
+    permissions:
+      pull-requests: read
+    steps:
+      - id: open-pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "should-run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          open_pr_count=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/pulls" \
+            -f state=open \
+            -f "head=${GITHUB_REPOSITORY_OWNER}:${GITHUB_REF_NAME}" \
+            -f per_page=1 \
+            --jq 'length')
+          if [ "$open_pr_count" -gt 0 ]; then
+            echo "should-run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should-run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   codeql:
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: python,actions
           queries: security-extended,security-and-quality
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
       - run: |
           # SONAR-IGNORE-BEGIN
           python -m pip install --only-binary=:all: '.[dev]'
           # SONAR-IGNORE-END
-      - uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
   dependencies:
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
       - run: |
           # SONAR-IGNORE-BEGIN
           python -m pip install --only-binary=:all: '.[dev]'
           # SONAR-IGNORE-END
-      - run: pip-audit --format json --output pip-audit.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Report-only secondary signal. The blocking gate for the shipped runtime
+      # dependency tree is the snyk-deps job: a fix-aware HIGH/CRITICAL gate over
+      # pylock.toml, the exact dependency set the image installs. pip-audit
+      # additionally covers the dev tooling (pytest, ruff, ...), which never ships
+      # in the image, so its findings stay visible here without blocking.
+      # Scope change authorized 2026-12-09; review 2027-06-09.
+      - name: Run pip-audit (report-only)
+        run: |
+          pip-audit --desc --format json --output pip-audit-report.json || true
+          pip-audit --desc --format markdown --output pip-audit-report.md || true
+      - name: Upload pip-audit results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: pip-audit
-          path: pip-audit.json
+          name: pip-audit-report
+          path: |
+            pip-audit-report.json
+            pip-audit-report.md
           retention-days: 90
+      - name: Display pip-audit summary
+        if: always()
+        run: |
+          if [ -f pip-audit-report.md ]; then
+            echo "### pip-audit CVE Scan Results (report-only)" >> $GITHUB_STEP_SUMMARY
+            cat pip-audit-report.md >> $GITHUB_STEP_SUMMARY
+          fi
 
   container:
     # Container vulnerability scan via Snyk, replacing the previous Trivy
@@ -59,6 +115,12 @@ jobs:
     # across DB snapshots, so the gate is deterministic against the DHI base
     # (whose OS packages are patched by Docker, not by this build). All
     # severities are reported to the step summary; only HIGH/CRITICAL block.
+    # This job deliberately does NOT skip non-main refs or Dependabot actors
+    # (unlike the sibling webhook repo's workflow): the scheduled scan on main
+    # is this repo's monitoring signal, and the dedup gate only removes the
+    # push-with-open-PR overlap.
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -68,7 +130,7 @@ jobs:
       # The base image lives in Docker's Hardened Images registry, which
       # requires a login to pull. Read-only Docker Hub credentials are
       # sufficient (pull scope only).
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: dhi.io
           username: ${{ secrets.DOCKER_HUB_RO_USER }}
@@ -83,21 +145,12 @@ jobs:
         with:
           image: kube-oidc-issuer-reflector:${{ github.sha }}
           command: test
-          args: --sarif-file-output=snyk-container.sarif --json-file-output=snyk-container.json --severity-threshold=low
+          args: --org=djr747 --sarif-file-output=snyk-container.sarif --json-file-output=snyk-container.json --severity-threshold=low
       - name: Normalize Snyk container SARIF
         if: always()
-        run: |
-          if [ -f snyk-container.sarif ]; then
-            if jq 'walk(if type == "object" then with_entries(select(.key != "security-severity" or .value != null)) else . end)' \
-              snyk-container.sarif > snyk-container.normalized.sarif; then
-              mv snyk-container.normalized.sarif snyk-container.sarif
-            else
-              echo "Snyk SARIF normalization failed; preserving the original report"
-              rm -f snyk-container.normalized.sarif
-            fi
-          fi
+        run: python3 scripts/normalize_sarif.py snyk-container.sarif
       - name: Upload Snyk container SARIF to GitHub Security
-        uses: github/codeql-action/upload-sarif@24c54180a607b1449ed407dd24f251e4e9147c8d # v4.38.3
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         if: always()
         continue-on-error: true
         with:
@@ -109,6 +162,33 @@ jobs:
           name: snyk-container-json
           path: snyk-container.json
           retention-days: 90
+      # The SBOM is generated and uploaded before the gate runs so that a
+      # failing vulnerability gate still leaves the artifacts needed to
+      # investigate the image. The gate remains the last step and still
+      # fails the job.
+      - name: Generate SBOM with Syft
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: kube-oidc-issuer-reflector:${{ github.sha }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+
+      - name: Generate SBOM in CycloneDX format
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: kube-oidc-issuer-reflector:${{ github.sha }}
+          format: cyclonedx-json
+          output-file: sbom.cyclonedx.json
+
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-reports
+          path: |
+            sbom.spdx.json
+            sbom.cyclonedx.json
+          retention-days: 90
+
       - name: Generate Snyk container summary
         if: always()
         run: |
@@ -161,16 +241,183 @@ jobs:
           fi
           echo "No blocking high/critical findings (every high/critical finding has no published fix yet; see the summary for the bypassed list)."
 
+  snyk-deps:
+    # Python dependency vulnerability gate via Snyk over the runtime lock
+    # (pylock.toml) — the exact dependency set the Docker image installs.
+    # Mirrors the container job's fix-aware policy: a HIGH/CRITICAL finding
+    # blocks only when a published fix exists (there is no version the lock can
+    # move to otherwise), and becomes blocking again the moment Snyk reports a
+    # fixed version. Unfixable HIGH/CRITICAL findings are listed in the job
+    # summary and require a documented exception. pip-audit (dependencies job)
+    # is the report-only secondary signal covering the dev tooling as well.
+    # Scope authorized 2026-12-09; review 2027-06-09.
+    # Dependabot-actor skip (edtw parity): Dependabot's pip pull requests
+    # touch only pyproject.toml and can never pass the lock-sync gate, so a
+    # Snyk scan of them has no mergeable outcome to protect.
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' && github.actor != 'dependabot[bot]' }}
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Generate pinned requirements from the lock
+        run: python3 scripts/pylock_to_requirements.py pylock.toml snyk-requirements.txt
+      # Snyk's pip analysis resolves the manifest against the local Python
+      # environment: without the packages installed the scan fails with
+      # SNYK-OS-PYTHON-0013 ("Missing required packages", HTTP 422). Install
+      # the locked set with the same enforcement as the Dockerfile build:
+      # --require-hashes verifies every wheel against the sha256 recorded in
+      # pylock.toml, so the environment is byte-identical to the reviewed
+      # lock. snyk-requirements.txt stays the scan manifest (Snyk does not
+      # parse pylock.toml).
+      - name: Install runtime dependencies (hash-enforced lock)
+        run: |
+          python3 -m pip install --only-binary=:all: --require-hashes -r pylock.toml
+      - name: Set up Snyk CLI
+        uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
+      - name: Run Snyk dependency scan (SARIF)
+        # --org pins the scan to the djr747 Snyk org (the org the SNYK_TOKEN
+        # belongs to) so the test is billed to djr747 and not defaulted to
+        # whichever org the CLI happens to pick first.
+        # --remote-repo-url ties this CLI scan to the public repo so Snyk keys it
+        # off the .git remote_url and counts it as an Open Source manifest test
+        # (unlimited) instead of an unidentified Private manifest test (quota).
+        run: snyk test --org=djr747 --file=snyk-requirements.txt --package-manager=pip --severity-threshold=low --remote-repo-url=${{ github.server_url }}/${{ github.repository }} --sarif-file-output=snyk-deps.sarif --json-file-output=snyk-deps.json
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+      - name: Normalize Snyk deps SARIF
+        if: always()
+        run: python3 scripts/normalize_sarif.py snyk-deps.sarif
+      - name: Upload Snyk deps SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always()
+        continue-on-error: true
+        with:
+          sarif_file: snyk-deps.sarif
+      - name: Upload Snyk deps JSON results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: snyk-deps-json
+          path: snyk-deps.json
+          retention-days: 90
+      - name: Run Snyk monitor (track over time)
+        # Push-to-main only (edtw parity): pull-request and scheduled runs
+        # exercise the gate; monitor registers the project for trend tracking
+        # on Snyk. --org and --remote-repo-url mirror the test scan so the
+        # tracked project stays attributed to djr747 and classified as an
+        # Open Source manifest test (unlimited) instead of Private (quota).
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: snyk monitor --org=djr747 --file=snyk-requirements.txt --package-manager=pip --project-name=${{ github.repository }} --remote-repo-url=${{ github.server_url }}/${{ github.repository }}
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+
+      - name: Generate Snyk deps summary
+        if: always()
+        run: |
+          echo "### Snyk Dependency Vulnerability Scan Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ ! -f snyk-deps.json ]; then echo "No Snyk JSON output found" >> $GITHUB_STEP_SUMMARY; exit 0; fi
+          SEV='(((.severity // "") | ascii_downcase) == "high") or (((.severity // "") | ascii_downcase) == "critical")'
+          FIX='(((.fixInfo.name // "") != "") or ((.fixInfo.version // "") != "") or (((.fixedIn // []) | length) > 0) or (((.patches // []) | length) > 0) or (.isPatchable // false) or (.isUpgradable // false))'
+          CRITICAL=$(jq '[.. | .vulnerabilities? // [] | .[]? | select((.severity // "") | ascii_downcase=="critical")] | unique_by(.id) | length' snyk-deps.json)
+          HIGH=$(jq '[.. | .vulnerabilities? // [] | .[]? | select((.severity // "") | ascii_downcase=="high")] | unique_by(.id) | length' snyk-deps.json)
+          MEDIUM=$(jq '[.. | .vulnerabilities? // [] | .[]? | select((.severity // "") | ascii_downcase=="medium")] | unique_by(.id) | length' snyk-deps.json)
+          LOW=$(jq '[.. | .vulnerabilities? // [] | .[]? | select((.severity // "") | ascii_downcase=="low")] | unique_by(.id) | length' snyk-deps.json)
+          BLOCKING=$(jq "[.. | .vulnerabilities? // [] | .[]? | select(($SEV) and ($FIX))] | unique_by(.id) | length" snyk-deps.json)
+          BYPASS=$(jq "[.. | .vulnerabilities? // [] | .[]? | select(($SEV) and (($FIX) | not))] | unique_by(.id) | length" snyk-deps.json)
+          echo "| Severity | Count |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| 🔴 Critical | $CRITICAL |" >> $GITHUB_STEP_SUMMARY
+          echo "| 🟠 High | $HIGH |" >> $GITHUB_STEP_SUMMARY
+          echo "| 🟡 Medium | $MEDIUM |" >> $GITHUB_STEP_SUMMARY
+          echo "| 🔵 Low | $LOW |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Gate:** $BLOCKING high/critical finding(s) block (a published fix exists) · $BYPASS high/critical finding(s) have no published fix yet (not blocking)." >> $GITHUB_STEP_SUMMARY
+          BYPASS_LIST=$(jq -r "[.. | .vulnerabilities? // [] | .[]? | select(($SEV) and ((($FIX) | not))) ] | unique_by(.id) | .[] | .id + \" \" + (.packageName // \"?\") + \" \" + (.version // \"?\")" snyk-deps.json)
+          if [ -n "$BYPASS_LIST" ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "High/critical findings with no published fix (bypassed — listed so the CVEs stay visible until a fix ships):" >> $GITHUB_STEP_SUMMARY
+            printf '%s\n' "$BYPASS_LIST" | while IFS= read -r line; do
+              [ -n "$line" ] && echo "- \`$line\`" >> $GITHUB_STEP_SUMMARY
+            done
+          fi
+      - name: Enforce Snyk deps vulnerability gate
+        if: always()
+        run: |
+          # Gate policy: block a high/critical finding only when a published fix
+          # exists for the affected package. A high/critical finding with no
+          # published fix (no upgraded version or patch exists yet) is reported
+          # but does not block, because there is no version the lock can move
+          # to; the instant Snyk reports a fixed version it becomes blocking
+          # again. Unfixable high/critical findings require a documented
+          # exception (see the bypassed list in the summary).
+          if [ ! -s snyk-deps.json ]; then
+            echo "Snyk did not produce a readable JSON report"
+            exit 1
+          fi
+          SEV='(((.severity // "") | ascii_downcase) == "high") or (((.severity // "") | ascii_downcase) == "critical")'
+          FIX='(((.fixInfo.name // "") != "") or ((.fixInfo.version // "") != "") or (((.fixedIn // []) | length) > 0) or (((.patches // []) | length) > 0) or (.isPatchable // false) or (.isUpgradable // false))'
+          BLOCKING=$(jq "[.. | .vulnerabilities? // [] | .[]? | select(($SEV) and ($FIX))] | unique_by(.id) | length" snyk-deps.json)
+          if [ "$BLOCKING" -gt 0 ]; then
+            echo "Failing because Snyk found $BLOCKING high/critical vulnerabilities WITH a published fix:"
+            jq -r "[.. | .vulnerabilities? // [] | .[]? | select((($SEV) and ($FIX)))] | unique_by(.id) | .[] | .id + \" \" + (.packageName // \"?\") + \" \" + (.version // \"?\")" snyk-deps.json
+            exit 1
+          fi
+          echo "No blocking high/critical findings (every high/critical finding has no published fix yet; see the summary for the bypassed list)."
+
   semgrep:
-    # CI-only tool (not an app dependency). Use the latest release with the
-    # default runner settings; the previous 1.180.0 failure required extra
-    # OCAMLRUNPARAM and single-job options that this command does not set.
-    # CI will verify the scanner on the hosted runner.
+    # CI-only tools (not app dependencies). Use the latest releases with the
+    # default runner settings; the previous Semgrep 1.180.0 failure required
+    # extra OCAMLRUNPARAM and single-job options that this command does not
+    # set. CI will verify the scanners on the hosted runner. Bandit 1.9.4 is
+    # the latest stable and the first series with Python 3.14 support (the
+    # 1.8.6 -> 1.9.0 bump is fixes-only per upstream release notes). Bandit
+    # is report-only; Semgrep's --error scan remains the blocking scanner.
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
-      - run: >-
-          python -m pip install --only-binary=:all: semgrep==1.180.0 && semgrep scan --config p/default --error app/
+      - name: Install Bandit and Semgrep
+        run: >-
+          python -m pip install --only-binary=:all: 'bandit[toml]==1.9.4' 'semgrep==1.180.0'
+      - name: Run Bandit security linter (report-only)
+        run: |
+          bandit -r app/ -f json -o bandit-report.json || true
+          bandit -r app/ -f txt -o bandit-report.txt || true
+      - name: Upload Bandit results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bandit-report
+          path: |
+            bandit-report.json
+            bandit-report.txt
+          retention-days: 90
+      - name: Run Semgrep security scan
+        run: >-
+          semgrep scan --config p/default --error app/
+
+  security-summary:
+    # Roll-up job (edtw parity): runs after every scan job and reports that
+    # the security matrix completed; per-job summaries carry the findings.
+    name: Security Summary Report
+    runs-on: ubuntu-26.04
+    needs: [check-open-pr, container, dependencies, semgrep, snyk-deps]
+    if: ${{ always() && needs.check-open-pr.outputs.should-run == 'true' }}
+    steps:
+      - name: Generate security summary
+        run: |
+          echo "### 🔒 Security Scan Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "See individual jobs for scan status and reports, and Code scanning for uploaded alerts." >> $GITHUB_STEP_SUMMARY
