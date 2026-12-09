@@ -192,9 +192,9 @@ jobs:
           python-version: '3.14'
       - name: Generate pinned requirements from the lock
         run: python3 scripts/pylock_to_requirements.py pylock.toml snyk-requirements.txt
-      - name: Install runtime dependencies
-        run: |
-          python -m pip install --only-binary=:all: -r snyk-requirements.txt
+      # No install step: the scan below reads snyk-requirements.txt directly
+      # (`snyk test --file=` scans the manifest, not the environment), so an
+      # installed venv would be consumed by nothing in this job.
       - name: Set up Snyk CLI
         uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
       - name: Run Snyk dependency scan (SARIF)

@@ -56,6 +56,8 @@ def test_requirements_from_lock_rejects_malformed_entries():
     """Malformed lock data fails loudly instead of emitting a bad pin."""
     with pytest.raises(ValueError, match="packages array"):
         requirements_from_lock({})
+    with pytest.raises(ValueError, match="entries must be tables"):
+        requirements_from_lock({"packages": ["not-a-table"]})
     with pytest.raises(ValueError, match="valid distribution names"):
         requirements_from_lock({"packages": [{"name": "../evil", "version": "1.0"}]})
     with pytest.raises(ValueError, match="invalid locked version"):
