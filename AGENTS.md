@@ -13,7 +13,7 @@ Read this file before changing this repository. Follow the user's current instru
 ## Git and release boundaries
 
 - Work on the existing `develop` branch. Before editing, confirm it is checked out. Do not create, switch to, push, or use a Codex-owned branch. If `develop` cannot be used safely, stop and ask.
-- Do not commit or push `develop` unless the user explicitly requests it. Create or update a pull request from `develop` only when explicitly requested.
+- Do not directly merge, push, or commit to `main`; `main` is updated only by merging the release pull request from `develop`. Commit, push, or open a pull request from `develop` only when the user explicitly requests it.
 - Never merge, auto-merge, close, or enable auto-merge on a pull request. Prepare it for the user to merge manually.
 - Before changing a third-party version or image tag, check the vendor's official documentation for availability and access requirements. Do not silently substitute a different value.
 - `pyproject.toml` is the sole application version and dependency source. Use SemVer: new compatible features belong in a minor release; compatible fixes belong in a patch release. Add the matching `CHANGELOG.md` section, then run `scripts/sync_release_version.py` with Python 3.14 to update `deploy/deploy.yaml`. Search for stale version-specific examples afterward.
