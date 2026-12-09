@@ -206,7 +206,10 @@ jobs:
       - name: Set up Snyk CLI
         uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
       - name: Run Snyk dependency scan (SARIF)
-        run: snyk test --file=snyk-requirements.txt --package-manager=pip --severity-threshold=low --sarif-file-output=snyk-deps.sarif --json-file-output=snyk-deps.json
+        # --remote-repo-url ties this CLI scan to the public repo so Snyk keys it
+        # off the .git remote_url and counts it as an Open Source manifest test
+        # (unlimited) instead of an unidentified Private manifest test (quota).
+        run: snyk test --file=snyk-requirements.txt --package-manager=pip --severity-threshold=low --remote-repo-url=${{ github.server_url }}/${{ github.repository }} --sarif-file-output=snyk-deps.sarif --json-file-output=snyk-deps.json
         continue-on-error: true
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
