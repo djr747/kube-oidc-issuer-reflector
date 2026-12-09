@@ -289,6 +289,39 @@ jobs:
           provenance: true
           sbom: true
 
+  # Pre-merge mirror of the prepare-release input validation: a release pull
+  # request targeting main runs the same checks the post-merge gate runs, so
+  # invalid release inputs fail on the PR instead of after merge. The
+  # authoritative gate remains prepare-release; this job is intentionally not
+  # part of any needs chain and cannot affect the release path.
+  release-readiness:
+    name: Release readiness
+    runs-on: ubuntu-26.04
+    if: github.event_name == 'pull_request' && github.base_ref == 'main'
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Validate release inputs (version, changelog section, tag)
+        run: |
+          VERSION="$(python -c "import tomllib; print(tomllib.load(open('pyproject.toml', 'rb'))['project']['version'])")"
+          VERSION="${VERSION#v}"
+          if ! [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]]; then
+            echo "::error::pyproject.toml version '$VERSION' is not valid SemVer"
+            exit 1
+          fi
+          if ! python -c 'import sys; from pathlib import Path; from app.release_notes import extract_release_notes; extract_release_notes(Path("CHANGELOG.md").read_text(), sys.argv[1])' "$VERSION"; then
+            echo "::error::CHANGELOG.md has no unique, non-empty section for v$VERSION"
+            exit 1
+          fi
+          if git rev-parse "v$VERSION" >/dev/null 2>&1; then
+            echo "::error::tag v$VERSION already exists; the release would fail on main"
+            exit 1
+          fi
+          echo "Release inputs valid for v$VERSION: SemVer version, unique non-empty CHANGELOG section, no existing tag." >> "$GITHUB_STEP_SUMMARY"
+
   prepare-release:
     runs-on: ubuntu-26.04
     needs: [build-amd64, build-arm64, integration, helm-chart]

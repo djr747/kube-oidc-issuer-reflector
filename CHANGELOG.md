@@ -8,6 +8,7 @@ All notable changes to this project will be documented in this file.
 
 - `pylock.toml`, a PEP 751 lock file, is now the single committed source of truth for the resolved runtime dependency tree (exact versions plus a SHA-256 hash per wheel). It is generated from `pyproject.toml` and installed with `--require-hashes`.
 - A `lock-freshness` CI job that regenerates the lock and fails the build when `pylock.toml` is out of sync with `pyproject.toml`.
+- A `release-readiness` CI job that runs the `prepare-release` input validation — SemVer version, unique non-empty CHANGELOG section, and no existing `vX.Y.Z` tag — on pull requests targeting `main`, so release failures surface before merge instead of on the post-merge push.
 - Documentation in [Development](docs/DEVELOPMENT.md#dependency-lock-pylocktoml) describing how to regenerate and verify the lock file.
 
 ### Fixed
