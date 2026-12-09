@@ -13,7 +13,42 @@ permissions:
   contents: read
 
 jobs:
+  check-open-pr:
+    # Dedup gate (edtw parity): a push-event run skips every scan job when an
+    # open pull request already covers the pushed branch — the PR-side run
+    # carries the full matrix, so the same commit is not scanned twice. Only
+    # push events are deduplicated: pull requests, scheduled runs, and manual
+    # dispatches always run.
+    name: Check for open pull request
+    runs-on: ubuntu-26.04
+    outputs:
+      should-run: ${{ steps.open-pr.outputs.should-run }}
+    permissions:
+      pull-requests: read
+    steps:
+      - id: open-pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "${{ github.event_name }}" != "push" ]; then
+            echo "should-run=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          open_pr_count=$(gh api --method GET "repos/${GITHUB_REPOSITORY}/pulls" \
+            -f state=open \
+            -f "head=${GITHUB_REPOSITORY_OWNER}:${GITHUB_REF_NAME}" \
+            -f per_page=1 \
+            --jq 'length')
+          if [ "$open_pr_count" -gt 0 ]; then
+            echo "should-run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "should-run=true" >> "$GITHUB_OUTPUT"
+          fi
+
   codeql:
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -34,6 +69,8 @@ jobs:
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
   dependencies:
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -78,6 +115,12 @@ jobs:
     # across DB snapshots, so the gate is deterministic against the DHI base
     # (whose OS packages are patched by Docker, not by this build). All
     # severities are reported to the step summary; only HIGH/CRITICAL block.
+    # This job deliberately does NOT skip non-main refs or Dependabot actors
+    # (unlike the sibling webhook repo's workflow): the scheduled scan on main
+    # is this repo's monitoring signal, and the dedup gate only removes the
+    # push-with-open-PR overlap.
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -119,6 +162,33 @@ jobs:
           name: snyk-container-json
           path: snyk-container.json
           retention-days: 90
+      # The SBOM is generated and uploaded before the gate runs so that a
+      # failing vulnerability gate still leaves the artifacts needed to
+      # investigate the image. The gate remains the last step and still
+      # fails the job.
+      - name: Generate SBOM with Syft
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: kube-oidc-issuer-reflector:${{ github.sha }}
+          format: spdx-json
+          output-file: sbom.spdx.json
+
+      - name: Generate SBOM in CycloneDX format
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: kube-oidc-issuer-reflector:${{ github.sha }}
+          format: cyclonedx-json
+          output-file: sbom.cyclonedx.json
+
+      - name: Upload SBOM artifacts
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-reports
+          path: |
+            sbom.spdx.json
+            sbom.cyclonedx.json
+          retention-days: 90
+
       - name: Generate Snyk container summary
         if: always()
         run: |
@@ -181,6 +251,11 @@ jobs:
     # summary and require a documented exception. pip-audit (dependencies job)
     # is the report-only secondary signal covering the dev tooling as well.
     # Scope authorized 2026-12-09; review 2027-06-09.
+    # Dependabot-actor skip (edtw parity): Dependabot's pip pull requests
+    # touch only pyproject.toml and can never pass the lock-sync gate, so a
+    # Snyk scan of them has no mergeable outcome to protect.
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' && github.actor != 'dependabot[bot]' }}
     runs-on: ubuntu-26.04
     permissions:
       contents: read
@@ -232,6 +307,17 @@ jobs:
           name: snyk-deps-json
           path: snyk-deps.json
           retention-days: 90
+      - name: Run Snyk monitor (track over time)
+        # Push-to-main only (edtw parity): pull-request and scheduled runs
+        # exercise the gate; monitor registers the project for trend tracking
+        # on Snyk. --org and --remote-repo-url mirror the test scan so the
+        # tracked project stays attributed to djr747 and classified as an
+        # Open Source manifest test (unlimited) instead of Private (quota).
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: snyk monitor --org=djr747 --file=snyk-requirements.txt --package-manager=pip --project-name=${{ github.repository }} --remote-repo-url=${{ github.server_url }}/${{ github.repository }}
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+
       - name: Generate Snyk deps summary
         if: always()
         run: |
@@ -287,15 +373,51 @@ jobs:
           echo "No blocking high/critical findings (every high/critical finding has no published fix yet; see the summary for the bypassed list)."
 
   semgrep:
-    # CI-only tool (not an app dependency). Use the latest release with the
-    # default runner settings; the previous 1.180.0 failure required extra
-    # OCAMLRUNPARAM and single-job options that this command does not set.
-    # CI will verify the scanner on the hosted runner.
+    # CI-only tools (not app dependencies). Use the latest releases with the
+    # default runner settings; the previous Semgrep 1.180.0 failure required
+    # extra OCAMLRUNPARAM and single-job options that this command does not
+    # set. CI will verify the scanners on the hosted runner. Bandit 1.9.4 is
+    # the latest stable and the first series with Python 3.14 support (the
+    # 1.8.6 -> 1.9.0 bump is fixes-only per upstream release notes). Bandit
+    # is report-only; Semgrep's --error scan remains the blocking scanner.
+    needs: check-open-pr
+    if: ${{ needs.check-open-pr.outputs.should-run == 'true' }}
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
-      - run: >-
-          python -m pip install --only-binary=:all: semgrep==1.180.0 && semgrep scan --config p/default --error app/
+      - name: Install Bandit and Semgrep
+        run: >-
+          python -m pip install --only-binary=:all: 'bandit[toml]==1.9.4' 'semgrep==1.180.0'
+      - name: Run Bandit security linter (report-only)
+        run: |
+          bandit -r app/ -f json -o bandit-report.json || true
+          bandit -r app/ -f txt -o bandit-report.txt || true
+      - name: Upload Bandit results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: bandit-report
+          path: |
+            bandit-report.json
+            bandit-report.txt
+          retention-days: 90
+      - name: Run Semgrep security scan
+        run: >-
+          semgrep scan --config p/default --error app/
+
+  security-summary:
+    # Roll-up job (edtw parity): runs after every scan job and reports that
+    # the security matrix completed; per-job summaries carry the findings.
+    name: Security Summary Report
+    runs-on: ubuntu-26.04
+    needs: [check-open-pr, container, dependencies, semgrep, snyk-deps]
+    if: ${{ always() && needs.check-open-pr.outputs.should-run == 'true' }}
+    steps:
+      - name: Generate security summary
+        run: |
+          echo "### 🔒 Security Scan Complete" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "See individual jobs for scan status and reports, and Code scanning for uploaded alerts." >> $GITHUB_STEP_SUMMARY

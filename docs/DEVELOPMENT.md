@@ -68,6 +68,17 @@ The `tox` test command generates `coverage.xml`, `pytest-report.xml`, and `cover
 
 The application applies a five-second client-side timeout to Kubernetes API calls. Set `KUBERNETES_REQUEST_TIMEOUT_SECONDS` to a positive number to exercise another value locally.
 
+## Security workflow
+
+The `Security` workflow (`.github/workflows/security.yml`) runs on pushes to `develop` and `main`, on pull requests targeting either branch, nightly, and on demand. A `check-open-pr` gate skips the push-event runs when an open pull request already covers the pushed branch — the pull-request-side run carries the full scan matrix, so the same commit is not scanned twice. Scheduled and `main`-push runs always run the full matrix.
+
+- `codeql` — CodeQL analysis (Python + GitHub Actions), uploaded to code scanning.
+- `dependencies` — report-only `pip-audit` over the full `.[dev]` tooling set: JSON and Markdown artifacts plus a job summary, never a job failure.
+- `container` — Snyk image scan of the Docker build with the fix-aware HIGH/CRITICAL gate (blocking only when a published fix exists). Before the gate, Syft generates SPDX and CycloneDX SBOMs and uploads them as the `sbom-reports` artifact (90-day retention), so a failing gate still leaves evidence. The job deliberately does not skip non-`main` refs or Dependabot actors: the scheduled scan on `main` is this repo's monitoring signal.
+- `snyk-deps` — the blocking dependency gate described under [Dependency lock](#dependency-lock-pylocktoml) above. On pushes to `main` it also runs `snyk monitor` to track the project over time, with the same `--org` and `--remote-repo-url` attribution as the test scan. Dependabot-actor runs are skipped: those pull requests touch only `pyproject.toml` and can never pass the lock-sync gate.
+- `semgrep` — Bandit (report-only; JSON and TXT artifacts) alongside the blocking Semgrep scan (`--error` fails the job on findings).
+- `security-summary` — runs after every scan job and reports that the security matrix completed.
+
 ## Integration test
 
 Build a local candidate image, then start a disposable Kind cluster and run the integration suite:
