@@ -313,7 +313,7 @@ jobs:
             exit 1
           fi
           if ! python -c 'import sys; from pathlib import Path; from app.release_notes import extract_release_notes; extract_release_notes(Path("CHANGELOG.md").read_text(), sys.argv[1])' "$VERSION"; then
-            echo "::error::CHANGELOG.md has no unique, non-empty section for v$VERSION"
+            echo "::error::CHANGELOG.md has no unique, non-empty section for $VERSION"
             exit 1
           fi
           if git rev-parse "v$VERSION" >/dev/null 2>&1; then
