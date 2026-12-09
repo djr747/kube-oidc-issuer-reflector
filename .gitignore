@@ -119,6 +119,12 @@ ipython_config.py
 #   keep it out of version control.
 uv.lock
 
+# CI-generated Snyk inputs
+#   `scripts/pylock_to_requirements.py` converts pylock.toml to exact pins for
+#   the snyk-deps security scan; the requirements file is generated, never
+#   committed.
+snyk-requirements.txt
+
 # PEP 582; used by e.g. github.com/David-OConnor/pyflow and github.com/pdm-project/pdm
 __pypackages__/
 

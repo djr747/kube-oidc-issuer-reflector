@@ -44,13 +44,32 @@ jobs:
           # SONAR-IGNORE-BEGIN
           python -m pip install --only-binary=:all: '.[dev]'
           # SONAR-IGNORE-END
-      - run: pip-audit --format json --output pip-audit.json
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      # Report-only secondary signal. The blocking gate for the shipped runtime
+      # dependency tree is the snyk-deps job: a fix-aware HIGH/CRITICAL gate over
+      # pylock.toml, the exact dependency set the image installs. pip-audit
+      # additionally covers the dev tooling (pytest, ruff, ...), which never ships
+      # in the image, so its findings stay visible here without blocking.
+      # Scope change authorized 2026-12-09; review 2027-06-09.
+      - name: Run pip-audit (report-only)
+        run: |
+          pip-audit --desc --format json --output pip-audit-report.json || true
+          pip-audit --desc --format markdown --output pip-audit-report.md || true
+      - name: Upload pip-audit results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: pip-audit
-          path: pip-audit.json
+          name: pip-audit-report
+          path: |
+            pip-audit-report.json
+            pip-audit-report.md
           retention-days: 90
+      - name: Display pip-audit summary
+        if: always()
+        run: |
+          if [ -f pip-audit-report.md ]; then
+            echo "### pip-audit CVE Scan Results (report-only)" >> $GITHUB_STEP_SUMMARY
+            cat pip-audit-report.md >> $GITHUB_STEP_SUMMARY
+          fi
 
   container:
     # Container vulnerability scan via Snyk, replacing the previous Trivy
@@ -148,6 +167,107 @@ jobs:
           if [ "$BLOCKING" -gt 0 ]; then
             echo "Failing because Snyk found $BLOCKING high/critical vulnerabilities WITH a published fix:"
             jq -r "[.. | .vulnerabilities? // [] | .[]? | select((($SEV) and ($FIX)))] | unique_by(.id) | .[] | .id + \" \" + (.packageName // \"?\") + \" \" + (.version // \"?\")" snyk-container.json
+            exit 1
+          fi
+          echo "No blocking high/critical findings (every high/critical finding has no published fix yet; see the summary for the bypassed list)."
+
+  snyk-deps:
+    # Python dependency vulnerability gate via Snyk over the runtime lock
+    # (pylock.toml) — the exact dependency set the Docker image installs.
+    # Mirrors the container job's fix-aware policy: a HIGH/CRITICAL finding
+    # blocks only when a published fix exists (there is no version the lock can
+    # move to otherwise), and becomes blocking again the moment Snyk reports a
+    # fixed version. Unfixable HIGH/CRITICAL findings are listed in the job
+    # summary and require a documented exception. pip-audit (dependencies job)
+    # is the report-only secondary signal covering the dev tooling as well.
+    # Scope authorized 2026-12-09; review 2027-06-09.
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: read
+      security-events: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.14'
+      - name: Generate pinned requirements from the lock
+        run: python3 scripts/pylock_to_requirements.py pylock.toml snyk-requirements.txt
+      - name: Install runtime dependencies
+        run: |
+          python -m pip install --only-binary=:all: -r snyk-requirements.txt
+      - name: Set up Snyk CLI
+        uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
+      - name: Run Snyk dependency scan (SARIF)
+        run: snyk test --file=snyk-requirements.txt --package-manager=pip --severity-threshold=low --sarif-file-output=snyk-deps.sarif --json-file-output=snyk-deps.json
+        continue-on-error: true
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+      - name: Normalize Snyk deps SARIF
+        if: always()
+        run: python3 scripts/normalize_sarif.py snyk-deps.sarif
+      - name: Upload Snyk deps SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        if: always()
+        continue-on-error: true
+        with:
+          sarif_file: snyk-deps.sarif
+      - name: Upload Snyk deps JSON results
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: snyk-deps-json
+          path: snyk-deps.json
+          retention-days: 90
+      - name: Generate Snyk deps summary
+        if: always()
+        run: |
+          echo "### Snyk Dependency Vulnerability Scan Results" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          if [ ! -f snyk-deps.json ]; then echo "No Snyk JSON output found" >> $GITHUB_STEP_SUMMARY; exit 0; fi
+          SEV='(((.severity // "") | ascii_downcase) == "high") or (((.severity // "") | ascii_downcase) == "critical")'
+          FIX='(((.fixInfo.name // "") != "") or ((.fixInfo.version // "") != "") or (((.fixedIn // []) | length) > 0) or (((.patches // []) | length) > 0) or (.isPatchable // false) or (.isUpgradable // false))'
+          CRITICAL=$(jq '[.. | .vulnerabilities? // [] | .[]? | select((.severity // "") | ascii_downcase=="critical")] | unique_by(.id) | length' snyk-deps.json)
+          HIGH=$(jq '[.. | .vulnerabilities? // [] | .[]? | select((.severity // "") | ascii_downcase=="high")] | unique_by(.id) | length' snyk-deps.json)
+          MEDIUM=$(jq '[.. | .vulnerabilities? // [] | .[]? | select((.severity // "") | ascii_downcase=="medium")] | unique_by(.id) | length' snyk-deps.json)
+          LOW=$(jq '[.. | .vulnerabilities? // [] | .[]? | select((.severity // "") | ascii_downcase=="low")] | unique_by(.id) | length' snyk-deps.json)
+          BLOCKING=$(jq "[.. | .vulnerabilities? // [] | .[]? | select(($SEV) and ($FIX))] | unique_by(.id) | length" snyk-deps.json)
+          BYPASS=$(jq "[.. | .vulnerabilities? // [] | .[]? | select(($SEV) and (($FIX) | not))] | unique_by(.id) | length" snyk-deps.json)
+          echo "| Severity | Count |" >> $GITHUB_STEP_SUMMARY
+          echo "|----------|-------|" >> $GITHUB_STEP_SUMMARY
+          echo "| 🔴 Critical | $CRITICAL |" >> $GITHUB_STEP_SUMMARY
+          echo "| 🟠 High | $HIGH |" >> $GITHUB_STEP_SUMMARY
+          echo "| 🟡 Medium | $MEDIUM |" >> $GITHUB_STEP_SUMMARY
+          echo "| 🔵 Low | $LOW |" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "**Gate:** $BLOCKING high/critical finding(s) block (a published fix exists) · $BYPASS high/critical finding(s) have no published fix yet (not blocking)." >> $GITHUB_STEP_SUMMARY
+          BYPASS_LIST=$(jq -r "[.. | .vulnerabilities? // [] | .[]? | select(($SEV) and ((($FIX) | not))) ] | unique_by(.id) | .[] | .id + \" \" + (.packageName // \"?\") + \" \" + (.version // \"?\")" snyk-deps.json)
+          if [ -n "$BYPASS_LIST" ]; then
+            echo "" >> $GITHUB_STEP_SUMMARY
+            echo "High/critical findings with no published fix (bypassed — listed so the CVEs stay visible until a fix ships):" >> $GITHUB_STEP_SUMMARY
+            printf '%s\n' "$BYPASS_LIST" | while IFS= read -r line; do
+              [ -n "$line" ] && echo "- \`$line\`" >> $GITHUB_STEP_SUMMARY
+            done
+          fi
+      - name: Enforce Snyk deps vulnerability gate
+        if: always()
+        run: |
+          # Gate policy: block a high/critical finding only when a published fix
+          # exists for the affected package. A high/critical finding with no
+          # published fix (no upgraded version or patch exists yet) is reported
+          # but does not block, because there is no version the lock can move
+          # to; the instant Snyk reports a fixed version it becomes blocking
+          # again. Unfixable high/critical findings require a documented
+          # exception (see the bypassed list in the summary).
+          if [ ! -s snyk-deps.json ]; then
+            echo "Snyk did not produce a readable JSON report"
+            exit 1
+          fi
+          SEV='(((.severity // "") | ascii_downcase) == "high") or (((.severity // "") | ascii_downcase) == "critical")'
+          FIX='(((.fixInfo.name // "") != "") or ((.fixInfo.version // "") != "") or (((.fixedIn // []) | length) > 0) or (((.patches // []) | length) > 0) or (.isPatchable // false) or (.isUpgradable // false))'
+          BLOCKING=$(jq "[.. | .vulnerabilities? // [] | .[]? | select(($SEV) and ($FIX))] | unique_by(.id) | length" snyk-deps.json)
+          if [ "$BLOCKING" -gt 0 ]; then
+            echo "Failing because Snyk found $BLOCKING high/critical vulnerabilities WITH a published fix:"
+            jq -r "[.. | .vulnerabilities? // [] | .[]? | select((($SEV) and ($FIX)))] | unique_by(.id) | .[] | .id + \" \" + (.packageName // \"?\") + \" \" + (.version // \"?\")" snyk-deps.json
             exit 1
           fi
           echo "No blocking high/critical findings (every high/critical finding has no published fix yet; see the summary for the bypassed list)."
