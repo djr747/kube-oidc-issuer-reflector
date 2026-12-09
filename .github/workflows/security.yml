@@ -102,7 +102,7 @@ jobs:
         with:
           image: kube-oidc-issuer-reflector:${{ github.sha }}
           command: test
-          args: --sarif-file-output=snyk-container.sarif --json-file-output=snyk-container.json --severity-threshold=low
+          args: --org=djr747 --sarif-file-output=snyk-container.sarif --json-file-output=snyk-container.json --severity-threshold=low
       - name: Normalize Snyk container SARIF
         if: always()
         run: python3 scripts/normalize_sarif.py snyk-container.sarif
@@ -206,10 +206,13 @@ jobs:
       - name: Set up Snyk CLI
         uses: snyk/actions/setup@9adf32b1121593767fc3c057af55b55db032dc04 # v1.0.0
       - name: Run Snyk dependency scan (SARIF)
+        # --org pins the scan to the djr747 Snyk org (the org the SNYK_TOKEN
+        # belongs to) so the test is billed to djr747 and not defaulted to
+        # whichever org the CLI happens to pick first.
         # --remote-repo-url ties this CLI scan to the public repo so Snyk keys it
         # off the .git remote_url and counts it as an Open Source manifest test
         # (unlimited) instead of an unidentified Private manifest test (quota).
-        run: snyk test --file=snyk-requirements.txt --package-manager=pip --severity-threshold=low --remote-repo-url=${{ github.server_url }}/${{ github.repository }} --sarif-file-output=snyk-deps.sarif --json-file-output=snyk-deps.json
+        run: snyk test --org=djr747 --file=snyk-requirements.txt --package-manager=pip --severity-threshold=low --remote-repo-url=${{ github.server_url }}/${{ github.repository }} --sarif-file-output=snyk-deps.sarif --json-file-output=snyk-deps.json
         continue-on-error: true
         env:
           SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
