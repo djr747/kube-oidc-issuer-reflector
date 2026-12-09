@@ -45,19 +45,35 @@ def normalize_sarif(value: Any) -> Any:
     return normalized
 
 
+def _resolve_workspace_path(path: Path) -> Path:
+    """Resolve a CLI-supplied report path and refuse anything outside the workspace.
+
+    The normalizer is invoked from CI with report paths that must live inside the
+    checkout. Resolving the path and bounding it to the current workspace stops a
+    crafted argument (an absolute path or a ``..`` segment) from reading or
+    overwriting files elsewhere on the runner.
+    """
+    workspace = Path.cwd().resolve()
+    resolved = path.resolve()
+    if not resolved.is_relative_to(workspace):
+        raise ValueError(f"refusing SARIF report outside the workspace: {path}")
+    return resolved
+
+
 def normalize_file(path: Path) -> bool:
     """Normalize one SARIF file in place; return False when it is absent."""
-    if not path.is_file():
+    target = _resolve_workspace_path(path)
+    if not target.is_file():
         return False
 
-    sarif = json.loads(path.read_text(encoding="utf-8"))
+    sarif = json.loads(target.read_text(encoding="utf-8"))
     normalized = normalize_sarif(sarif)
-    temporary_path = path.with_name(f"{path.name}.normalized")
+    temporary_path = target.with_name(f"{target.name}.normalized")
     temporary_path.write_text(
         json.dumps(normalized, indent=2, ensure_ascii=False) + "\n",
         encoding="utf-8",
     )
-    temporary_path.replace(path)
+    temporary_path.replace(target)
     return True
 
 
