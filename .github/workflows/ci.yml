@@ -410,7 +410,8 @@ jobs:
         with:
           image: ${{ env.IMAGE_NAME }}@${{ steps.build.outputs.digest }}
           command: test
-          args: --sarif-file-output=snyk-release-scan.sarif --json-file-output=snyk-release-report.json
+          # --org pins the scan to the djr747 Snyk org (mirrors security.yml).
+          args: --org=djr747 --sarif-file-output=snyk-release-scan.sarif --json-file-output=snyk-release-report.json
       - name: Normalize Snyk SARIF
         if: always()
         run: python3 scripts/normalize_sarif.py snyk-release-scan.sarif
