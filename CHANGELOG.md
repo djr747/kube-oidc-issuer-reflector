@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.3] - 2026-12-11
+
+### Changed
+
+- The `release-readiness` check on pull requests targeting `main` now runs only when the pull request changes the application version: pull requests that do not bump the version are not releases and pass through without validation, so CI-only changes no longer need a version stamp to merge.
+- The release Snyk container scan now passes `--org=djr747`, pinning its results to the `djr747` organization — the organization the `SNYK_TOKEN` belongs to — mirroring the dependency scan and the security workflow.
+- Refreshed the lock file for `idna` 3.22, keeping the runtime dependency tree at the current upstream release.
+
 ## [1.2.2] - 2026-12-09
 
 ### Added
