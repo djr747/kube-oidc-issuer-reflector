@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kube-oidc-issuer-reflector"
-version = "1.2.3"
+version = "1.2.4"
 description = "A simple Python application for exposing Kubernetes' OIDC issuer metadata (discovery document and JWKS) anonymously outside the cluster."
 readme = "README.md"
 requires-python = ">=3.14,<3.15"
@@ -34,12 +34,12 @@ dependencies = [
     "flask_limiter==4.1.1",
     "setuptools==84.2.1",
     "zipp==4.1.2",
-    "urllib3==2.8.0",
+    "urllib3==2.8.1",
     "requests==2.34.2",
     "certifi==2026.11.20",
     "oauthlib==4.0.1",
     "pyasn1==0.6.5",
-    "multidict==7.2.1",
+    "multidict==7.3.0",
 ]
 
 [project.optional-dependencies]
@@ -48,12 +48,12 @@ dev = [
     "pytest-cov==7.1.0",
     "coverage==7.18.0",
     "pytest-mock==3.17.0",
-    "PyYAML==6.0.4",
-    "ruff==0.17.6",
-    "mypy==2.4.1",
+    "PyYAML==6.0.5",
+    "ruff==0.17.8",
+    "mypy==2.5.0",
     "pyright==1.1.414",
-    "types-PyYAML==6.0.12.20261206",
-    "tox==4.67.21",
+    "types-PyYAML==6.0.12.20261220",
+    "tox==4.71.1",
     "pip-audit==2.10.1",
 ]
 

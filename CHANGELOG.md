@@ -2,6 +2,14 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.2.4] - 2026-12-22
+
+### Changed
+
+- Refreshed the runtime dependency tree to current upstream releases — `urllib3` 2.8.1, `multidict` 7.3.0, and `PyYAML` 6.0.5 — in the regenerated `pylock.toml`; `pip-audit` reports no known vulnerabilities in the refreshed tree.
+- Updated the development tooling to current compatible releases — `ruff` 0.17.8, `mypy` 2.5.0, `tox` 4.71.1, `types-PyYAML` 6.0.12.20261220, and the `PyYAML` pin 6.0.5 — superseding the individual Dependabot version pull requests.
+- Updated the CodeQL actions to 4.39.7 and the SonarQube scan action to 9.0.
+
 ## [1.2.3] - 2026-12-11
 
 ### Changed
